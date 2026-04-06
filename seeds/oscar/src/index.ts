@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { MedplumClient } from '@medplum/core';
+import { ClientStorage, MedplumClient, MemoryStorage } from '@medplum/core';
 import { resolve } from 'node:path';
 import { loadDemographics } from './loader.js';
 import { normalize } from './normalizer.js';
@@ -66,28 +66,57 @@ async function main(): Promise<void> {
 
   // Stage 5: Upload
   console.log('Stage 5: Uploading to Medplum...');
-  const client = new MedplumClient({ baseUrl });
+  const storage = new ClientStorage(new MemoryStorage());
+  const client = new MedplumClient({ baseUrl, storage });
 
-  // Authenticate using client credentials (preferred) or basic auth
+  // Authenticate using client credentials (preferred) or email/password via direct API call
   const clientId = process.env['MEDPLUM_CLIENT_ID'];
   const clientSecret = process.env['MEDPLUM_CLIENT_SECRET'];
 
   if (clientId && clientSecret) {
     await client.startClientLogin(clientId, clientSecret);
   } else {
-    // Fall back to basic auth with default super admin credentials
-    const basicClientId = process.env['MEDPLUM_BASIC_CLIENT_ID'] ?? '';
-    const basicClientSecret = process.env['MEDPLUM_BASIC_CLIENT_SECRET'] ?? '';
-    if (basicClientId && basicClientSecret) {
-      client.setBasicAuth(basicClientId, basicClientSecret);
-    } else {
-      // Use email/password login as last resort
-      const email = process.env['MEDPLUM_ADMIN_EMAIL'] ?? 'admin@example.com';
-      const password = process.env['MEDPLUM_ADMIN_PASSWORD'] ?? 'medplum_admin';
-      const loginResult = await client.startLogin({ email, password });
-      if (loginResult.code) {
-        await client.processCode(loginResult.code);
+    // Use email/password login via direct API calls (avoids PKCE/sessionStorage)
+    const email = process.env['MEDPLUM_ADMIN_EMAIL'] ?? 'admin@example.com';
+    const password = process.env['MEDPLUM_ADMIN_PASSWORD'] ?? 'medplum_admin';
+    console.log(`  Authenticating as ${email}...`);
+
+    // Generate PKCE code verifier and challenge for Node.js
+    const { randomBytes, createHash } = await import('node:crypto');
+    const codeVerifier = randomBytes(64).toString('base64url').slice(0, 128);
+    const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+
+    const loginResponse = await fetch(`${baseUrl}auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        password,
+        scope: 'openid',
+        codeChallengeMethod: 'S256',
+        codeChallenge,
+      }),
+    });
+    if (!loginResponse.ok) {
+      throw new Error(`Login failed: ${loginResponse.status} ${await loginResponse.text()}`);
+    }
+    const loginResult = (await loginResponse.json()) as { code?: string };
+
+    if (loginResult.code) {
+      const tokenResponse = await fetch(`${baseUrl}oauth2/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: loginResult.code,
+          code_verifier: codeVerifier,
+        }),
+      });
+      if (!tokenResponse.ok) {
+        throw new Error(`Token exchange failed: ${tokenResponse.status} ${await tokenResponse.text()}`);
       }
+      const tokenResult = (await tokenResponse.json()) as { access_token: string };
+      client.setAccessToken(tokenResult.access_token);
     }
   }
 
