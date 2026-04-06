@@ -1,0 +1,674 @@
+{
+  "version": "1.0",
+  "ticket": "issue-1",
+  "title": "Oscar EMR demographic JSON to FHIR Patient import",
+  "generated_by": "fhir-mapping-agent",
+  "generated_at": "2026-04-05",
+  "source_system": "Oscar EMR",
+  "source_file": "seeds/oscar/demographic.json",
+  "resources": [
+    {
+      "fhir_type": "Patient",
+      "profile": "http://hl7.org/fhir/StructureDefinition/Patient",
+      "dedup_strategy": {
+        "method": "identifier-match",
+        "identifier_system": "https://oscar-emr.com/fhir/sid/demographic-no",
+        "identifier_field": "demographic_no",
+        "description": "Match on Oscar demographic_no identifier. Each record maps to exactly one Patient resource."
+      },
+      "mappings": [
+        {
+          "id": "identifier-demographic-no",
+          "source_field": "demographic_no",
+          "fhir_path": "Patient.identifier",
+          "fhir_element": {
+            "system": "https://oscar-emr.com/fhir/sid/demographic-no",
+            "value": "{demographic_no}",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                  "code": "MR",
+                  "display": "Medical record number"
+                }
+              ]
+            }
+          },
+          "required": true,
+          "notes": "Always present. Cast integer to string for FHIR identifier.value."
+        },
+        {
+          "id": "identifier-health-card",
+          "source_fields": ["hin", "ver", "hc_type"],
+          "fhir_path": "Patient.identifier",
+          "fhir_element": {
+            "system": "https://fhir.infoway-inforoute.ca/NamingSystem/ca-{hc_type}-patient-hcn",
+            "value": "{hin}",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                  "code": "JHN",
+                  "display": "Jurisdictional health number"
+                }
+              ]
+            },
+            "period": {
+              "start": "{eff_date}",
+              "end": "{end_date}"
+            }
+          },
+          "required": true,
+          "rejection_if_missing": true,
+          "transform": "health_card_identifier",
+          "notes": "Missing hin causes record rejection. System URL is keyed by hc_type (province code). ver is appended to value as '{hin}-{ver}' only if ver is non-empty. period.start/end populated from eff_date/end_date if present. When hc_type is null but hin is present, use a generic system 'https://fhir.infoway-inforoute.ca/NamingSystem/ca-patient-hcn'."
+        },
+        {
+          "id": "identifier-sin",
+          "source_field": "sin",
+          "fhir_path": "Patient.identifier",
+          "fhir_element": {
+            "system": "https://fhir.infoway-inforoute.ca/NamingSystem/ca-sin",
+            "value": "{sin}",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                  "code": "SB",
+                  "display": "Social Beneficiary Identifier"
+                }
+              ]
+            }
+          },
+          "required": false,
+          "condition": "sin is non-null and non-empty",
+          "notes": "Only include if sin has a value. Empty string treated as null."
+        },
+        {
+          "id": "name-official",
+          "source_fields": ["last_name", "first_name", "title"],
+          "fhir_path": "Patient.name[0]",
+          "fhir_element": {
+            "use": "official",
+            "family": "{last_name}",
+            "given": ["{first_name}"],
+            "prefix": ["{title}"]
+          },
+          "required": true,
+          "transform": "official_name",
+          "notes": "Keep original casing (ALL CAPS). first_name may contain spaces (e.g. 'MARIA GUADALUPE') -- keep as a single given name string, do NOT split. prefix only included if title is non-null and non-empty."
+        },
+        {
+          "id": "name-nickname",
+          "source_field": "pref_name",
+          "fhir_path": "Patient.name[1]",
+          "fhir_element": {
+            "use": "nickname",
+            "given": ["{pref_name}"]
+          },
+          "required": false,
+          "condition": "pref_name is non-null and non-empty",
+          "notes": "Only add this name entry if pref_name has a non-empty value."
+        },
+        {
+          "id": "name-old",
+          "source_field": "alias",
+          "fhir_path": "Patient.name[2]",
+          "fhir_element": {
+            "use": "old",
+            "text": "{alias}"
+          },
+          "required": false,
+          "condition": "alias is non-null",
+          "notes": "alias is free text (e.g. 'Lupita Rodriguez'). Store as name.text since it is not pre-parsed into family/given. Only include if alias is non-null."
+        },
+        {
+          "id": "gender",
+          "source_field": "sex",
+          "fhir_path": "Patient.gender",
+          "transform": "sex_to_gender",
+          "value_map": {
+            "M": "male",
+            "F": "female",
+            "T": "other",
+            "O": "other",
+            "U": "unknown",
+            "": "unknown",
+            "null": "unknown"
+          },
+          "required": true,
+          "notes": "sex='T' maps to gender='other' and additionally triggers the genderIdentity extension. Unknown/missing sex maps to 'unknown'."
+        },
+        {
+          "id": "gender-identity-extension",
+          "source_fields": ["sex", "sexDesc"],
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "http://hl7.org/fhir/StructureDefinition/patient-genderIdentity",
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://hl7.org/fhir/gender-identity",
+                  "code": "non-binary",
+                  "display": "{sexDesc}"
+                }
+              ],
+              "text": "{sexDesc}"
+            }
+          },
+          "required": false,
+          "condition": "sex == 'T'",
+          "transform": "gender_identity",
+          "notes": "Only included when sex is 'T'. The sexDesc value (e.g. 'Non-binary') is used as display text. The code is always 'non-binary' from the FHIR gender-identity value set when sex='T'."
+        },
+        {
+          "id": "birth-date",
+          "source_fields": ["year_of_birth", "month_of_birth", "date_of_birth"],
+          "fhir_path": "Patient.birthDate",
+          "transform": "compose_birth_date",
+          "required": false,
+          "notes": "Compose ISO 8601 date from components. Full date: 'YYYY-MM-DD'. If date_of_birth is missing: 'YYYY-MM'. If month_of_birth is also missing: 'YYYY'. If year_of_birth is also missing: omit entirely. Partial dates trigger a warning. Pad month and day to 2 digits."
+        },
+        {
+          "id": "address",
+          "source_fields": ["address", "city", "province", "postal"],
+          "fhir_path": "Patient.address[0]",
+          "fhir_element": {
+            "use": "home",
+            "type": "physical",
+            "line": ["{address}"],
+            "city": "{city}",
+            "state": "{province}",
+            "postalCode": "{postal}",
+            "country": "CA"
+          },
+          "required": false,
+          "condition": "at least one of address, city, province, postal is non-null and non-empty",
+          "transform": "build_address",
+          "notes": "Only include address element if at least one component is present. Omit individual sub-fields that are null/empty. country is always 'CA' (Canadian EMR). province maps to FHIR address.state."
+        },
+        {
+          "id": "telecom-phone-home",
+          "source_field": "phone",
+          "fhir_path": "Patient.telecom",
+          "fhir_element": {
+            "system": "phone",
+            "value": "{phone}",
+            "use": "home"
+          },
+          "required": false,
+          "condition": "phone is non-null and non-empty"
+        },
+        {
+          "id": "telecom-phone-work",
+          "source_field": "phone2",
+          "fhir_path": "Patient.telecom",
+          "fhir_element": {
+            "system": "phone",
+            "value": "{phone2}",
+            "use": "work"
+          },
+          "required": false,
+          "condition": "phone2 is non-null and non-empty"
+        },
+        {
+          "id": "telecom-email",
+          "source_field": "email",
+          "fhir_path": "Patient.telecom",
+          "fhir_element": {
+            "system": "email",
+            "value": "{email}",
+            "use": "home"
+          },
+          "required": false,
+          "condition": "email is non-null and non-empty"
+        },
+        {
+          "id": "communication-spoken",
+          "source_field": "spoken_lang",
+          "fhir_path": "Patient.communication[0]",
+          "fhir_element": {
+            "language": {
+              "text": "{spoken_lang}"
+            },
+            "preferred": false
+          },
+          "required": false,
+          "condition": "spoken_lang is non-null and non-empty",
+          "notes": "Use language.text since Oscar stores free-text language names (e.g. 'Hindi', 'Mandarin', 'Inuktitut') that may not have standard BCP-47 codes. Do NOT attempt to map to BCP-47 codes."
+        },
+        {
+          "id": "communication-official",
+          "source_field": "official_lang",
+          "fhir_path": "Patient.communication[1]",
+          "fhir_element": {
+            "language": {
+              "text": "{official_lang}"
+            },
+            "preferred": true
+          },
+          "required": false,
+          "condition": "official_lang is non-null and non-empty",
+          "notes": "Official language is marked as preferred=true. If spoken_lang and official_lang are the same value, still create both entries (different semantic meaning: spoken vs official). If only official_lang is present and spoken_lang is absent, this becomes communication[0]."
+        },
+        {
+          "id": "active",
+          "source_field": "patient_status",
+          "fhir_path": "Patient.active",
+          "transform": "patient_status_to_active",
+          "value_map": {
+            "AC": true,
+            "IN": false,
+            "DE": false
+          },
+          "required": true,
+          "default": true,
+          "notes": "AC (active) -> true, IN (inactive) -> false, DE (deceased) -> false. Default to true if patient_status is null/empty."
+        },
+        {
+          "id": "deceased-boolean",
+          "source_field": "patient_status",
+          "fhir_path": "Patient.deceasedBoolean",
+          "transform": "patient_status_to_deceased",
+          "required": false,
+          "condition": "patient_status == 'DE' AND patient_status_date is null/empty",
+          "notes": "Only set deceasedBoolean: true when patient_status is 'DE' and there is no patient_status_date to use for deceasedDateTime. deceasedBoolean and deceasedDateTime are mutually exclusive in FHIR."
+        },
+        {
+          "id": "deceased-datetime",
+          "source_fields": ["patient_status", "patient_status_date"],
+          "fhir_path": "Patient.deceasedDateTime",
+          "transform": "patient_status_to_deceased_datetime",
+          "required": false,
+          "condition": "patient_status == 'DE' AND patient_status_date is non-null and non-empty",
+          "notes": "Use patient_status_date as the deceased date/time. Format as FHIR dateTime (YYYY-MM-DD). Mutually exclusive with deceasedBoolean."
+        },
+        {
+          "id": "ext-citizenship",
+          "source_field": "citizenship",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/citizenship",
+            "valueString": "{citizenship}"
+          },
+          "required": false,
+          "condition": "citizenship is non-null and non-empty",
+          "warning": true,
+          "notes": "Stored as extension. Free text (e.g. 'Canadian', 'Permanent Resident'). Generates a warning in the import report."
+        },
+        {
+          "id": "ext-country-of-origin",
+          "source_field": "country_of_origin",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/country-of-origin",
+            "valueString": "{country_of_origin}"
+          },
+          "required": false,
+          "condition": "country_of_origin is non-null and non-empty",
+          "warning": true,
+          "notes": "ISO 3166-1 alpha-2 country code (e.g. 'CA', 'IN', 'SY'). Stored as extension. Generates a warning."
+        },
+        {
+          "id": "ext-source-of-income",
+          "source_field": "sourceOfIncome",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/source-of-income",
+            "valueString": "{sourceOfIncome}"
+          },
+          "required": false,
+          "condition": "sourceOfIncome is non-null and non-empty",
+          "warning": true,
+          "notes": "Free text (e.g. 'Employment', 'Pension'). Stored as extension. Generates a warning."
+        },
+        {
+          "id": "ext-children",
+          "source_field": "children",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/children",
+            "valueString": "{children}"
+          },
+          "required": false,
+          "condition": "children is non-null and non-empty",
+          "warning": true,
+          "notes": "Free text (e.g. 'Emeka (2012), Adaeze (2015)'). Stored as extension. Generates a warning."
+        },
+        {
+          "id": "ext-previous-address",
+          "source_field": "previousAddress",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/previous-address",
+            "valueString": "{previousAddress}"
+          },
+          "required": false,
+          "condition": "previousAddress is non-null and non-empty",
+          "warning": true,
+          "notes": "Free text (e.g. '22 Keele St, Toronto ON M6P2K1'). Stored as extension. Generates a warning."
+        },
+        {
+          "id": "ext-consent-email-care",
+          "source_field": "consentToUseEmailForCare",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/consent-to-use-email-for-care",
+            "valueBoolean": "{consentToUseEmailForCare}"
+          },
+          "required": false,
+          "condition": "consentToUseEmailForCare is non-null",
+          "warning": true,
+          "transform": "truthy_to_boolean",
+          "notes": "Source is integer (1 = true, 0/null = false). Convert to boolean. Generates a warning."
+        },
+        {
+          "id": "ext-consent-email-eorder",
+          "source_field": "consentToUseEmailForEOrder",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/consent-to-use-email-for-eorder",
+            "valueBoolean": "{consentToUseEmailForEOrder}"
+          },
+          "required": false,
+          "condition": "consentToUseEmailForEOrder is non-null",
+          "warning": true,
+          "transform": "truthy_to_boolean",
+          "notes": "Source is integer (1 = true, 0/null = false). Convert to boolean. Generates a warning."
+        },
+        {
+          "id": "ext-date-joined",
+          "source_field": "date_joined",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/date-joined",
+            "valueDate": "{date_joined}"
+          },
+          "required": false,
+          "condition": "date_joined is non-null and non-empty",
+          "notes": "ISO 8601 date string. Oscar enrollment date."
+        },
+        {
+          "id": "ext-roster-status",
+          "source_field": "roster_status",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/roster-status",
+            "valueString": "{roster_status}"
+          },
+          "required": false,
+          "condition": "roster_status is non-null and non-empty",
+          "notes": "Oscar roster status code (e.g. 'RO' = rostered, 'TE' = terminated)."
+        },
+        {
+          "id": "ext-roster-date",
+          "source_field": "roster_date",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/roster-date",
+            "valueDate": "{roster_date}"
+          },
+          "required": false,
+          "condition": "roster_date is non-null and non-empty",
+          "notes": "ISO 8601 date."
+        },
+        {
+          "id": "ext-roster-termination-date",
+          "source_field": "roster_termination_date",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/roster-termination-date",
+            "valueDate": "{roster_termination_date}"
+          },
+          "required": false,
+          "condition": "roster_termination_date is non-null and non-empty",
+          "notes": "ISO 8601 date."
+        },
+        {
+          "id": "ext-roster-termination-reason",
+          "source_field": "roster_termination_reason",
+          "fhir_path": "Patient.extension",
+          "fhir_element": {
+            "url": "https://oscar-emr.com/fhir/StructureDefinition/roster-termination-reason",
+            "valueString": "{roster_termination_reason}"
+          },
+          "required": false,
+          "condition": "roster_termination_reason is non-null and non-empty",
+          "notes": "Oscar termination reason code (e.g. 'NR')."
+        },
+        {
+          "id": "ext-hc-eff-date",
+          "source_field": "eff_date",
+          "fhir_path": "Patient.identifier[health-card].period.start",
+          "required": false,
+          "condition": "eff_date is non-null and non-empty",
+          "notes": "Health card effective date. Applied to the health card identifier's period.start. Also handled within the health_card_identifier transform."
+        },
+        {
+          "id": "ext-hc-end-date",
+          "source_field": "end_date",
+          "fhir_path": "Patient.identifier[health-card].period.end",
+          "required": false,
+          "condition": "end_date is non-null and non-empty",
+          "notes": "Health card end/expiry date. Applied to the health card identifier's period.end. Also handled within the health_card_identifier transform."
+        }
+      ]
+    }
+  ],
+  "transforms": {
+    "health_card_identifier": {
+      "description": "Build the provincial health card identifier from hin, ver, and hc_type",
+      "logic": [
+        "If hin is null or empty -> REJECT the entire record",
+        "Determine system URL: 'https://fhir.infoway-inforoute.ca/NamingSystem/ca-{hc_type_lower}-patient-hcn' where hc_type_lower = lowercase(hc_type). If hc_type is null/empty, use 'https://fhir.infoway-inforoute.ca/NamingSystem/ca-patient-hcn'",
+        "Value = hin (string). If ver is non-null and non-empty, append as '{hin}-{ver}'",
+        "If eff_date is present, set period.start = eff_date",
+        "If end_date is present, set period.end = end_date"
+      ]
+    },
+    "sex_to_gender": {
+      "description": "Map Oscar sex code to FHIR administrative gender",
+      "logic": [
+        "'M' -> 'male'",
+        "'F' -> 'female'",
+        "'T' -> 'other' (additionally triggers genderIdentity extension)",
+        "'O' -> 'other'",
+        "null, empty, or unrecognized -> 'unknown'"
+      ]
+    },
+    "gender_identity": {
+      "description": "Create the standard FHIR genderIdentity extension for sex='T'",
+      "logic": [
+        "Only create when sex == 'T'",
+        "Use extension URL: http://hl7.org/fhir/StructureDefinition/patient-genderIdentity",
+        "Use code 'non-binary' from system http://hl7.org/fhir/gender-identity",
+        "Set display and text to the value of sexDesc"
+      ]
+    },
+    "compose_birth_date": {
+      "description": "Build FHIR-compliant birthDate from year/month/day components",
+      "logic": [
+        "If year_of_birth is null/empty -> omit birthDate entirely",
+        "If month_of_birth is null/empty -> return 'YYYY' (year only, triggers warning)",
+        "If date_of_birth is null/empty -> return 'YYYY-MM' (year-month only, triggers warning)",
+        "Otherwise -> return 'YYYY-MM-DD' (full date, no warning)",
+        "Pad month and day to 2 digits with leading zero"
+      ]
+    },
+    "official_name": {
+      "description": "Build the official HumanName from first_name, last_name, title",
+      "logic": [
+        "Set use = 'official'",
+        "Set family = last_name (keep original casing)",
+        "Set given = [first_name] (keep original casing, do NOT split on spaces)",
+        "If title is non-null and non-empty, set prefix = [title]",
+        "If title is null/empty, omit prefix"
+      ]
+    },
+    "build_address": {
+      "description": "Build Address from address, city, province, postal",
+      "logic": [
+        "If all of address, city, province, postal are null/empty -> omit address entirely",
+        "Otherwise build Address with use='home', type='physical', country='CA'",
+        "Only include line if address is non-null and non-empty",
+        "Only include city if city is non-null and non-empty",
+        "Only include state if province is non-null and non-empty",
+        "Only include postalCode if postal is non-null and non-empty"
+      ]
+    },
+    "patient_status_to_active": {
+      "description": "Derive Patient.active from Oscar patient_status",
+      "logic": [
+        "'AC' -> true",
+        "'IN' -> false",
+        "'DE' -> false",
+        "null/empty/unknown -> true (default)"
+      ]
+    },
+    "patient_status_to_deceased": {
+      "description": "Derive Patient.deceasedBoolean or Patient.deceasedDateTime from patient_status",
+      "logic": [
+        "Only applies when patient_status == 'DE'",
+        "If patient_status_date is present -> set deceasedDateTime = patient_status_date (YYYY-MM-DD)",
+        "If patient_status_date is absent -> set deceasedBoolean = true",
+        "deceasedBoolean and deceasedDateTime are mutually exclusive in FHIR; never set both"
+      ]
+    },
+    "truthy_to_boolean": {
+      "description": "Convert Oscar integer boolean to FHIR boolean",
+      "logic": [
+        "1 or truthy -> true",
+        "0, null, or falsy -> false",
+        "Only include extension when source value is non-null"
+      ]
+    }
+  },
+  "error_categorization": {
+    "clean": [
+      {
+        "condition": "Empty strings in any field",
+        "behavior": "Silently treat as null; do not log"
+      },
+      {
+        "condition": "sex == 'T' (transgender)",
+        "behavior": "Map to gender: 'other', add genderIdentity extension with sexDesc value"
+      },
+      {
+        "condition": "patient_status == 'DE' (deceased)",
+        "behavior": "Set deceasedBoolean: true (or deceasedDateTime if date available), active: false"
+      },
+      {
+        "condition": "patient_status == 'IN' (inactive)",
+        "behavior": "Set active: false"
+      },
+      {
+        "condition": "Names in ALL CAPS",
+        "behavior": "Keep as-is; do not normalize casing"
+      },
+      {
+        "condition": "All standard field mappings succeed",
+        "behavior": "Record counts as clean import"
+      }
+    ],
+    "warned": [
+      {
+        "condition": "hc_type does not match province",
+        "behavior": "Import the record, log warning with demographic_no, hc_type, and province values",
+        "example": "demographic_no 30: hc_type='AB' but province='ON'"
+      },
+      {
+        "condition": "Partial date of birth (missing month or day)",
+        "behavior": "Import with FHIR partial date format, log warning",
+        "example": "demographic_no 38: year_of_birth='1975', month_of_birth=null -> birthDate='1975'"
+      },
+      {
+        "condition": "citizenship is present",
+        "behavior": "Store as extension, log warning that field stored as extension"
+      },
+      {
+        "condition": "country_of_origin is present",
+        "behavior": "Store as extension, log warning"
+      },
+      {
+        "condition": "sourceOfIncome is present",
+        "behavior": "Store as extension, log warning"
+      },
+      {
+        "condition": "children is present",
+        "behavior": "Store as extension, log warning"
+      },
+      {
+        "condition": "previousAddress is present",
+        "behavior": "Store as extension, log warning"
+      },
+      {
+        "condition": "consentToUseEmailForCare is present (non-null)",
+        "behavior": "Store as boolean extension, log warning"
+      },
+      {
+        "condition": "consentToUseEmailForEOrder is present (non-null)",
+        "behavior": "Store as boolean extension, log warning"
+      }
+    ],
+    "rejected": [
+      {
+        "condition": "hin is null or empty",
+        "behavior": "Reject entire record. Log rejection with demographic_no and original record data.",
+        "example": "demographic_no 31 (AL-RASHID) and 33 (DOE): hin is null"
+      }
+    ]
+  },
+  "expected_seed_outcomes": {
+    "total": 20,
+    "clean": 1,
+    "warned": 17,
+    "rejected": 2,
+    "rejected_ids": [31, 33],
+    "clean_ids": [42],
+    "warned_ids": [25, 26, 27, 28, 29, 30, 32, 34, 35, 36, 37, 38, 39, 40, 41, 43, 44],
+    "notes": {
+      "25": "citizenship='Canadian', country_of_origin='IN', sourceOfIncome='Employment' -> warned (extension fields)",
+      "26": "citizenship='Canadian', country_of_origin='CA' -> warned (extension fields)",
+      "27": "country_of_origin='CN' -> warned (extension field)",
+      "28": "citizenship='Canadian', sourceOfIncome='Pension', country_of_origin='IE' -> warned (extension fields)",
+      "29": "citizenship='Canadian', country_of_origin='CA' -> warned (extension fields); sex='T' mapping is clean",
+      "30": "hc_type='AB' vs province='ON' mismatch + citizenship='Canadian', country_of_origin='CA' -> warned",
+      "31": "hin=null -> REJECTED",
+      "32": "patient_status='IN', citizenship='Canadian', country_of_origin='IN', roster_termination_date/reason present -> warned (extension fields)",
+      "33": "hin=null -> REJECTED",
+      "34": "citizenship='Permanent Resident', country_of_origin='VN' -> warned (extension fields)",
+      "35": "citizenship='Canadian', country_of_origin='CA' -> warned (extension fields)",
+      "36": "citizenship='Canadian', country_of_origin='CA' -> warned (extension fields); patient_status='DE' mapping is clean",
+      "37": "citizenship='Canadian', country_of_origin='KR' -> warned (extension fields)",
+      "38": "month_of_birth=null, date_of_birth=null -> partial birthDate warning + country_of_origin='RU' -> warned",
+      "39": "citizenship='Permanent Resident', country_of_origin='MX' -> warned (extension fields)",
+      "40": "citizenship='Canadian', country_of_origin='CA', consentToUseEmailForCare=1, consentToUseEmailForEOrder=1 -> warned",
+      "41": "citizenship='Canadian', country_of_origin='CA' -> warned (extension fields)",
+      "42": "All empty strings treated as null, no warn-extension fields populated -> CLEAN",
+      "43": "citizenship='Canadian', country_of_origin='NG', children present, previousAddress present -> warned (extension fields)",
+      "44": "citizenship='Canadian', country_of_origin='IN' -> warned (extension fields)"
+    }
+  },
+  "output_format": {
+    "summary": {
+      "total": "integer - total records processed",
+      "clean": "integer - records imported with no warnings",
+      "warned": "integer - records imported with warnings logged",
+      "rejected": "integer - records that could not be imported"
+    },
+    "warned": [
+      {
+        "record_id": "string - demographic_no",
+        "reasons": ["array of warning reason strings"],
+        "original_data": "object - the original Oscar record"
+      }
+    ],
+    "rejected": [
+      {
+        "record_id": "string - demographic_no",
+        "reasons": ["array of rejection reason strings"],
+        "original_data": "object - the original Oscar record"
+      }
+    ]
+  }
+}
