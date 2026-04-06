@@ -42,7 +42,7 @@ function runPipeline(records: OscarDemographic[]) {
 }
 
 describe('full pipeline with seed data', () => {
-  const { patients, report, validationResults } = runPipeline(allRecords);
+  const { patients, report } = runPipeline(allRecords);
 
   describe('summary report counts', () => {
     test('total is 20 records', () => {
