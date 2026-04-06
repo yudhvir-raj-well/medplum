@@ -1,0 +1,29 @@
+{
+  "name": "@medplum/oscar-seed",
+  "version": "1.0.0",
+  "description": "Oscar EMR demographic to FHIR Patient importer for Medplum",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "npx tsx src/index.ts",
+    "import": "npx tsx src/index.ts",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@medplum/core": "^5.1.6",
+    "@medplum/fhirtypes": "^5.1.6"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.0",
+    "@babel/preset-env": "7.29.2",
+    "@babel/preset-typescript": "7.28.5",
+    "babel-jest": "30.3.0",
+    "jest": "30.3.0",
+    "@jest/globals": "30.3.0",
+    "@types/jest": "30.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0"
+  },
+  "license": "Apache-2.0"
+}

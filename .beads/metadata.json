@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "medplum",
+  "project_id": "4fc9b354-6472-41b0-9822-6c9e731c7f08"
+}

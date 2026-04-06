@@ -104,3 +104,8 @@ CLAUDE.md
 
 # 0x profiling data
 *.0x
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
